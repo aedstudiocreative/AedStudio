@@ -1,0 +1,449 @@
+name: Build Android APK (Aed Studio)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - master
+
+permissions:
+  contents: read
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Verify Android SDK & Accept Licenses
+        run: |
+          if [ -z "$ANDROID_HOME" ] && [ -d "/usr/local/lib/android/sdk" ]; then
+            echo "ANDROID_HOME=/usr/local/lib/android/sdk" >> $GITHUB_ENV
+            export ANDROID_HOME="/usr/local/lib/android/sdk"
+          fi
+          if [ -z "$ANDROID_SDK_ROOT" ] && [ -n "$ANDROID_HOME" ]; then
+            echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> $GITHUB_ENV
+          fi
+          SDKMANAGER=$(command -v sdkmanager || find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)
+          if [ -n "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+          fi
+
+      - name: Install web dependencies & build offline bundle
+        run: |
+          npm install --legacy-peer-deps
+          npm run build:apk
+
+      - name: Initialize Capacitor Android project
+        run: |
+          npm install --legacy-peer-deps @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6 @capacitor/app@6 @capacitor/filesystem@6 @capacitor/share@6
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+          cat android/app/src/main/assets/capacitor.plugins.json || true
+
+      - name: Inject Native Android MediaStore Saver Plugin
+        run: |
+          node - << 'EOF'
+          const fs = require('fs');
+          const path = require('path');
+
+          function findMainActivity(dir) {
+            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+              const full = path.join(dir, entry.name);
+              if (entry.isDirectory()) {
+                const found = findMainActivity(full);
+                if (found) return found;
+              } else if (entry.name === 'MainActivity.java') {
+                return full;
+              }
+            }
+            return null;
+          }
+
+          const javaRoot = 'android/app/src/main/java';
+          const mainActivityPath = findMainActivity(javaRoot);
+          if (!mainActivityPath) {
+            throw new Error('MainActivity.java tidak ditemukan di ' + javaRoot);
+          }
+
+          const existingMain = fs.readFileSync(mainActivityPath, 'utf8');
+          const pkgMatch = existingMain.match(/^\s*package\s+([a-zA-Z0-9_.]+)\s*;/m);
+          const pkgName = pkgMatch ? pkgMatch[1] : 'com.aedstudio.creative';
+          const targetDir = path.dirname(mainActivityPath);
+
+          const pluginCode = `package ${pkgName};
+
+          import android.content.ContentResolver;
+          import android.content.ContentValues;
+          import android.content.Intent;
+          import android.media.MediaScannerConnection;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.os.Environment;
+          import android.provider.MediaStore;
+          import android.util.Base64;
+          import android.webkit.MimeTypeMap;
+
+          import androidx.core.content.FileProvider;
+
+          import com.getcapacitor.JSObject;
+          import com.getcapacitor.Plugin;
+          import com.getcapacitor.PluginCall;
+          import com.getcapacitor.PluginMethod;
+          import com.getcapacitor.annotation.CapacitorPlugin;
+
+          import java.io.File;
+          import java.io.FileOutputStream;
+          import java.io.OutputStream;
+
+          @CapacitorPlugin(name = "AedSaver")
+          public class AedSaverPlugin extends Plugin {
+
+              private String resolveMimeType(String filename, String providedMime) {
+                  if (providedMime != null && !providedMime.isEmpty() && !providedMime.equals("application/octet-stream")) {
+                      return providedMime;
+                  }
+                  int dot = filename.lastIndexOf('.');
+                  if (dot >= 0 && dot < filename.length() - 1) {
+                      String ext = filename.substring(dot + 1).toLowerCase();
+                      if (ext.equals("mp4")) return "video/mp4";
+                      if (ext.equals("webm")) return "video/webm";
+                      if (ext.equals("mp3")) return "audio/mpeg";
+                      if (ext.equals("wav")) return "audio/wav";
+                      if (ext.equals("pdf")) return "application/pdf";
+                      if (ext.equals("jpg") || ext.equals("jpeg")) return "image/jpeg";
+                      if (ext.equals("png")) return "image/png";
+                      if (ext.equals("webp")) return "image/webp";
+                      if (ext.equals("svg")) return "image/svg+xml";
+                      if (ext.equals("docx")) return "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+                      if (ext.equals("doc")) return "application/msword";
+                      if (ext.equals("xlsx")) return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+                      if (ext.equals("xls")) return "application/vnd.ms-excel";
+                      if (ext.equals("srt") || ext.equals("txt")) return "text/plain";
+                      String detected = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
+                      if (detected != null && !detected.isEmpty()) {
+                          return detected;
+                      }
+                  }
+                  return "application/octet-stream";
+              }
+
+              @PluginMethod
+              public void saveFile(PluginCall call) {
+                  String filename = call.getString("filename");
+                  String base64Data = call.getString("data");
+                  String mimeInput = call.getString("mimeType", "");
+
+                  if (filename == null || filename.isEmpty() || base64Data == null || base64Data.isEmpty()) {
+                      call.reject("Nama berkas atau data tidak valid.");
+                      return;
+                  }
+
+                  String cleaned = filename.replaceAll("[\\\\\\\\/:*?\\"<>|\\\\x00-\\\\x1F]", "_").trim();
+                  final String safeName = cleaned.isEmpty() ? ("aed_studio_" + System.currentTimeMillis()) : cleaned;
+                  final String mimeType = resolveMimeType(safeName, mimeInput);
+
+                  getBridge().execute(() -> {
+                      try {
+                          byte[] bytes = Base64.decode(base64Data, Base64.DEFAULT);
+
+                          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                              ContentResolver resolver = getContext().getContentResolver();
+                              ContentValues values = new ContentValues();
+                              values.put(MediaStore.MediaColumns.DISPLAY_NAME, safeName);
+                              values.put(MediaStore.MediaColumns.MIME_TYPE, mimeType);
+
+                              Uri collection;
+                              String folderLabel;
+                              if (mimeType.equals("image/jpeg") || mimeType.equals("image/png") || mimeType.equals("image/webp") || mimeType.equals("image/gif")) {
+                                  values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/AedStudio");
+                                  collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
+                                  folderLabel = "Pictures/AedStudio/" + safeName;
+                              } else if (mimeType.equals("video/mp4") || mimeType.equals("video/webm")) {
+                                  values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/AedStudio");
+                                  collection = MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
+                                  folderLabel = "Movies/AedStudio/" + safeName;
+                              } else if (mimeType.equals("audio/mpeg") || mimeType.equals("audio/wav") || mimeType.equals("audio/ogg") || mimeType.equals("audio/aac") || mimeType.equals("audio/mp4")) {
+                                  values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_MUSIC + "/AedStudio");
+                                  collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI;
+                                  folderLabel = "Music/AedStudio/" + safeName;
+                              } else {
+                                  values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/AedStudio");
+                                  collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI;
+                                  folderLabel = "Download/AedStudio/" + safeName;
+                              }
+
+                              values.put(MediaStore.MediaColumns.IS_PENDING, 1);
+                              Uri itemUri = null;
+                              try {
+                                  itemUri = resolver.insert(collection, values);
+                              } catch (IllegalArgumentException ignored) {
+                                  itemUri = null;
+                              }
+
+                              if (itemUri == null) {
+                                  values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/AedStudio");
+                                  collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI;
+                                  folderLabel = "Download/AedStudio/" + safeName;
+                                  try {
+                                      itemUri = resolver.insert(collection, values);
+                                  } catch (IllegalArgumentException ignored) {
+                                      itemUri = null;
+                                  }
+                              }
+
+                              if (itemUri == null) {
+                                  File appDir = new File(getContext().getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "AedStudio");
+                                  if (!appDir.exists()) appDir.mkdirs();
+                                  File appFile = new File(appDir, safeName);
+                                  try (FileOutputStream fos = new FileOutputStream(appFile)) {
+                                      fos.write(bytes);
+                                      fos.flush();
+                                  }
+                                  Uri fileUri;
+                                  try {
+                                      fileUri = FileProvider.getUriForFile(getContext(), getContext().getPackageName() + ".fileprovider", appFile);
+                                  } catch (Exception ignored) {
+                                      fileUri = Uri.fromFile(appFile);
+                                  }
+                                  JSObject ret = new JSObject();
+                                  ret.put("uri", fileUri.toString());
+                                  ret.put("locationLabel", "Android/data/AedStudio/" + safeName);
+                                  ret.put("filename", safeName);
+                                  call.resolve(ret);
+                                  return;
+                              }
+
+                              try (OutputStream out = resolver.openOutputStream(itemUri)) {
+                                  if (out == null) {
+                                      resolver.delete(itemUri, null, null);
+                                      call.reject("Gagal membuka aliran tulis berkas.");
+                                      return;
+                                  }
+                                  out.write(bytes);
+                                  out.flush();
+                              }
+
+                              values.clear();
+                              values.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                              resolver.update(itemUri, values, null, null);
+
+                              JSObject ret = new JSObject();
+                              ret.put("uri", itemUri.toString());
+                              ret.put("locationLabel", folderLabel);
+                              ret.put("filename", safeName);
+                              call.resolve(ret);
+                          } else {
+                              File baseDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+                              File targetDir = new File(baseDir, "AedStudio");
+                              if (!targetDir.exists()) {
+                                  targetDir.mkdirs();
+                              }
+                              File outFile = new File(targetDir, safeName);
+                              if (outFile.exists()) {
+                                  int dot = safeName.lastIndexOf('.');
+                                  String ts = String.valueOf(System.currentTimeMillis());
+                                  String unique = (dot > 0)
+                                      ? safeName.substring(0, dot) + "_" + ts + safeName.substring(dot)
+                                      : safeName + "_" + ts;
+                                  outFile = new File(targetDir, unique);
+                              }
+                              try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                                  fos.write(bytes);
+                                  fos.flush();
+                              }
+                              MediaScannerConnection.scanFile(
+                                  getContext(),
+                                  new String[]{outFile.getAbsolutePath()},
+                                  new String[]{mimeType},
+                                  null
+                              );
+                              Uri shareable;
+                              try {
+                                  shareable = FileProvider.getUriForFile(getContext(), getContext().getPackageName() + ".fileprovider", outFile);
+                              } catch (Exception ignored) {
+                                  shareable = Uri.fromFile(outFile);
+                              }
+                              JSObject ret = new JSObject();
+                              ret.put("uri", shareable.toString());
+                              ret.put("locationLabel", "Download/AedStudio/" + outFile.getName());
+                              ret.put("filename", outFile.getName());
+                              call.resolve(ret);
+                          }
+                      } catch (Exception e) {
+                          call.reject("Gagal menyimpan file: " + e.getMessage(), e);
+                      }
+                  });
+              }
+
+              @PluginMethod
+              public void shareUri(PluginCall call) {
+                  String uriStr = call.getString("uri");
+                  String filename = call.getString("filename", "aed_studio_output");
+                  String mimeInput = call.getString("mimeType", "");
+                  if (uriStr == null || uriStr.isEmpty()) {
+                      call.reject("URI berkas tidak tersedia.");
+                      return;
+                  }
+                  try {
+                      Uri uri = Uri.parse(uriStr);
+                      String mime = resolveMimeType(filename, mimeInput);
+                      Intent shareIntent = new Intent(Intent.ACTION_SEND);
+                      shareIntent.setType(mime);
+                      shareIntent.putExtra(Intent.EXTRA_STREAM, uri);
+                      shareIntent.putExtra(Intent.EXTRA_SUBJECT, filename);
+                      shareIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                      Intent chooser = Intent.createChooser(shareIntent, "Buka atau Bagikan " + filename);
+                      if (getActivity() != null) {
+                          getActivity().startActivity(chooser);
+                      } else {
+                          chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                          getContext().startActivity(chooser);
+                      }
+                      call.resolve();
+                  } catch (Exception e) {
+                      call.reject("Gagal membuka dialog bagikan: " + e.getMessage(), e);
+                  }
+              }
+          }
+          `.replace(/^          /gm, '');
+
+          const mainCode = `package ${pkgName};
+
+          import android.os.Bundle;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+              @Override
+              public void onCreate(Bundle savedInstanceState) {
+                  registerPlugin(AedSaverPlugin.class);
+                  super.onCreate(savedInstanceState);
+              }
+          }
+          `.replace(/^          /gm, '');
+
+          fs.writeFileSync(path.join(targetDir, 'AedSaverPlugin.java'), pluginCode, 'utf8');
+          fs.writeFileSync(mainActivityPath, mainCode, 'utf8');
+          console.log('Injected AedSaverPlugin into', targetDir, 'package', pkgName);
+          EOF
+
+      - name: Configure Android permissions (Media, Camera, GPS)
+        run: |
+          node - << 'EOF'
+          const fs = require('fs');
+          const manifestPath = 'android/app/src/main/AndroidManifest.xml';
+          let xml = fs.readFileSync(manifestPath, 'utf8');
+          const perms = [
+            'android.permission.INTERNET',
+            'android.permission.CAMERA',
+            'android.permission.ACCESS_FINE_LOCATION',
+            'android.permission.ACCESS_COARSE_LOCATION',
+            'android.permission.READ_MEDIA_IMAGES',
+            'android.permission.READ_MEDIA_VIDEO',
+            'android.permission.READ_MEDIA_AUDIO',
+            'android.permission.READ_EXTERNAL_STORAGE',
+            'android.permission.WRITE_EXTERNAL_STORAGE'
+          ];
+          const lines = perms
+            .filter((p) => !xml.includes(p))
+            .map((p) => `    <uses-permission android:name="${p}" />`)
+            .join('\n');
+          if (lines) {
+            xml = xml.replace('<application', `${lines}\n    <application`);
+          }
+          if (!xml.includes('android:requestLegacyExternalStorage')) {
+            xml = xml.replace('<application', '<application\n        android:requestLegacyExternalStorage="true"');
+          }
+          fs.writeFileSync(manifestPath, xml, 'utf8');
+          EOF
+
+      - name: Apply App Icon to Android Mipmaps
+        run: |
+          python3 -c "import PIL" 2>/dev/null || (sudo apt-get update -qq && sudo apt-get install -y -qq python3-pil)
+          python3 - << 'EOF'
+          import os, glob
+          from PIL import Image, ImageDraw
+
+          res_dir = 'android/app/src/main/res'
+          std_src = Image.open('public/pwa-512x512.png').convert('RGBA')
+          mask_src = Image.open('public/pwa-maskable-512x512.png').convert('RGBA')
+
+          for pattern in ['drawable*/ic_launcher*']:
+              for f in glob.glob(os.path.join(res_dir, pattern)):
+                  os.remove(f)
+
+          densities = {
+              'mdpi': (48, 108),
+              'hdpi': (72, 162),
+              'xhdpi': (96, 216),
+              'xxhdpi': (144, 324),
+              'xxxhdpi': (192, 432),
+          }
+
+          for density, (icon_sz, fg_sz) in densities.items():
+              mdir = os.path.join(res_dir, f'mipmap-{density}')
+              os.makedirs(mdir, exist_ok=True)
+
+              std_resized = std_src.resize((icon_sz, icon_sz), Image.Resampling.LANCZOS)
+              std_resized.save(os.path.join(mdir, 'ic_launcher.png'), 'PNG')
+
+              hi_sz = icon_sz * 4
+              round_base = mask_src.resize((hi_sz, hi_sz), Image.Resampling.LANCZOS)
+              mask = Image.new('L', (hi_sz, hi_sz), 0)
+              draw = ImageDraw.Draw(mask)
+              draw.ellipse((0, 0, hi_sz - 1, hi_sz - 1), fill=255)
+              round_out = Image.new('RGBA', (hi_sz, hi_sz), (0, 0, 0, 0))
+              round_out.paste(round_base, (0, 0), mask)
+              round_out.resize((icon_sz, icon_sz), Image.Resampling.LANCZOS).save(
+                  os.path.join(mdir, 'ic_launcher_round.png'), 'PNG'
+              )
+
+              fg_resized = mask_src.resize((fg_sz, fg_sz), Image.Resampling.LANCZOS)
+              fg_resized.save(os.path.join(mdir, 'ic_launcher_foreground.png'), 'PNG')
+
+          values_dir = os.path.join(res_dir, 'values')
+          os.makedirs(values_dir, exist_ok=True)
+          with open(os.path.join(values_dir, 'ic_launcher_background.xml'), 'w') as f:
+              f.write('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#040A18</color>\n</resources>\n')
+
+          anydpi_dir = os.path.join(res_dir, 'mipmap-anydpi-v26')
+          os.makedirs(anydpi_dir, exist_ok=True)
+          adaptive_xml = (
+              '<?xml version="1.0" encoding="utf-8"?>\n'
+              '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n'
+              '    <background android:drawable="@color/ic_launcher_background"/>\n'
+              '    <foreground android:drawable="@mipmap/ic_launcher_foreground"/>\n'
+              '</adaptive-icon>\n'
+          )
+          for name in ('ic_launcher.xml', 'ic_launcher_round.xml'):
+              with open(os.path.join(anydpi_dir, name), 'w') as f:
+                  f.write(adaptive_xml)
+          EOF
+
+      - name: Build Debug APK via Gradle
+        working-directory: ./android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AedStudio-Android-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30
