@@ -132,7 +132,7 @@ export const Footer: React.FC<FooterProps> = ({ onSelectCategory, onOpenLegalPag
             <ul className="space-y-1.5">
               <li>
                 <a
-                  href="/?page=about"
+                  href="./?page=about"
                   onClick={(e) => handleLegalClick(e, 'about')}
                   className="hover:text-slate-900 dark:hover:text-white transition-colors"
                 >
@@ -141,7 +141,7 @@ export const Footer: React.FC<FooterProps> = ({ onSelectCategory, onOpenLegalPag
               </li>
               <li>
                 <a
-                  href="/?page=privacy"
+                  href="./?page=privacy"
                   onClick={(e) => handleLegalClick(e, 'privacy')}
                   className="hover:text-slate-900 dark:hover:text-white transition-colors"
                 >
@@ -150,7 +150,7 @@ export const Footer: React.FC<FooterProps> = ({ onSelectCategory, onOpenLegalPag
               </li>
               <li>
                 <a
-                  href="/?page=terms"
+                  href="./?page=terms"
                   onClick={(e) => handleLegalClick(e, 'terms')}
                   className="hover:text-slate-900 dark:hover:text-white transition-colors"
                 >
@@ -159,7 +159,7 @@ export const Footer: React.FC<FooterProps> = ({ onSelectCategory, onOpenLegalPag
               </li>
               <li>
                 <a
-                  href="/?page=contact"
+                  href="./?page=contact"
                   onClick={(e) => handleLegalClick(e, 'contact')}
                   className="hover:text-slate-900 dark:hover:text-white transition-colors"
                 >

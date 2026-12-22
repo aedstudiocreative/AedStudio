@@ -1,8 +1,14 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
+import { fileURLToPath } from 'url';
 import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
+
+const rootDir =
+  typeof import.meta.dirname === 'string'
+    ? import.meta.dirname
+    : path.dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig(() => {
   const basePath = process.env.VITE_BASE_PATH || '/';
@@ -18,25 +24,17 @@ export default defineConfig(() => {
         disable: disablePwa,
         registerType: 'autoUpdate',
         manifest: false, // Served directly from /public/manifest.webmanifest & linked in index.html
-        includeAssets: [
-          'manifest.webmanifest',
-          'icon.svg',
-          'apple-touch-icon.png',
-          'pwa-192x192.png',
-          'pwa-512x512.png',
-          'pwa-maskable-512x512.png'
-        ],
         workbox: {
           cleanupOutdatedCaches: true,
           clientsClaim: true,
           skipWaiting: true,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,webmanifest,woff,woff2}'],
-          globIgnores: ['**/*.zip', '**/ads.txt', '**/robots.txt', '**/sitemap.xml'],
+          globIgnores: ['**/*.zip', '**/ads.txt', '**/robots.txt', '**/sitemap.xml', '**/404.html'],
           navigateFallback: normalizedBase === './' ? 'index.html' : `${normalizedBase}index.html`,
           navigateFallbackDenylist: [
-            /^\/ads\.txt$/,
-            /^\/robots\.txt$/,
-            /^\/sitemap\.xml$/,
+            /ads\.txt$/,
+            /robots\.txt$/,
+            /sitemap\.xml$/,
             /\.zip$/
           ],
           runtimeCaching: [
@@ -78,7 +76,7 @@ export default defineConfig(() => {
     ],
     resolve: {
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': path.resolve(rootDir, '.'),
       },
     },
     build: {

@@ -107,6 +107,8 @@ Detail langkah demi langkah untuk:
 2. **Deploy otomatis ke GitHub Pages** (`.github/workflows/deploy-pages.yml`)
 3. **Build Android APK otomatis lewat GitHub Actions** (`.github/workflows/build-apk.yml`) maupun **manual via Android Studio**
 
+tersedia lengkap pada berkas **[BUILD_APK_DAN_PAGES.md](./BUILD_APK_DAN_PAGES.md)**.
+
 ---
 
 ## Lisensi & Kontak

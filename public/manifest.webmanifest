@@ -1,12 +1,12 @@
 {
-  "id": "/",
+  "id": "./",
   "name": "Aed Studio",
   "short_name": "Aed Studio",
   "description": "Studio konversi dan manipulasi media modern bertenaga AI untuk Video, Audio, Visualizer, Gambar, dan PDF terlengkap.",
   "lang": "id",
   "dir": "ltr",
-  "start_url": "/",
-  "scope": "/",
+  "start_url": "./",
+  "scope": "./",
   "display": "standalone",
   "display_override": ["standalone", "minimal-ui"],
   "orientation": "portrait",
@@ -19,19 +19,19 @@
   },
   "icons": [
     {
-      "src": "/pwa-192x192.png",
+      "src": "./pwa-192x192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/pwa-512x512.png",
+      "src": "./pwa-512x512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/pwa-maskable-512x512.png",
+      "src": "./pwa-maskable-512x512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
@@ -42,15 +42,15 @@
       "name": "Visualizer 240+ Efek",
       "short_name": "Visualizer",
       "description": "Buka Studio Visualizer Video Diam & Gerak",
-      "url": "/?tool=video-visualizer",
-      "icons": [{ "src": "/pwa-192x192.png", "sizes": "192x192", "type": "image/png" }]
+      "url": "./?tool=video-visualizer",
+      "icons": [{ "src": "./pwa-192x192.png", "sizes": "192x192", "type": "image/png" }]
     },
     {
       "name": "MP3 ke MP4",
       "short_name": "MP3 ke MP4",
       "description": "Gabungkan MP3 dan Foto menjadi Video MP4",
-      "url": "/?tool=mp3-to-mp4",
-      "icons": [{ "src": "/pwa-192x192.png", "sizes": "192x192", "type": "image/png" }]
+      "url": "./?tool=mp3-to-mp4",
+      "icons": [{ "src": "./pwa-192x192.png", "sizes": "192x192", "type": "image/png" }]
     }
   ]
 }
